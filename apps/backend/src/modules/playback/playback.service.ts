@@ -71,44 +71,43 @@ export async function createPlaybackSession(params: {
   }
 
   const now = new Date();
-  // Expire stale playback sessions first
-  await prisma.playbackSession.updateMany({
-    where: { userId: params.userId, status: PlaybackSessionStatus.ACTIVE, expiresAt: { lte: now } },
-    data: { status: PlaybackSessionStatus.EXPIRED },
-  });
-
-  // Enforce concurrent device limit across active sessions on OTHER devices
-  const activeSessions = await prisma.playbackSession.findMany({
-    where: {
-      userId: params.userId,
-      status: PlaybackSessionStatus.ACTIVE,
-      expiresAt: { gt: now },
-    },
-  });
-
-  const activeOtherDevices = new Set(
-    activeSessions.filter((s) => s.deviceId !== device!.id).map((s) => s.deviceId),
-  );
-
-  if (activeOtherDevices.size >= entitlement.maxConcurrentStreams) {
-    await prisma.playbackError.create({
-      data: {
-        userId: params.userId,
-        contentId: content.id,
-        errorCode: 'CONCURRENT_DEVICE_LIMIT_EXCEEDED',
-        errorMessage: `Concurrent stream limit of ${entitlement.maxConcurrentStreams} exceeded`,
-      },
-    });
-    throw new ForbiddenError(
-      'CONCURRENT_DEVICE_LIMIT_EXCEEDED',
-      `Concurrent device limit (${entitlement.maxConcurrentStreams}) exceeded. Stop playback on another device.`,
-    );
-  }
-
   const sessionExpiresAt = new Date(now.getTime() + env.PLAYBACK_SESSION_TTL_SECONDS * 1000);
   const jti = crypto.randomUUID();
 
   const { session, tokenResult } = await prisma.$transaction(async (tx) => {
+    // Expire stale playback sessions and enforce concurrent device slot reservation atomically
+    await tx.playbackSession.updateMany({
+      where: { userId: params.userId, status: PlaybackSessionStatus.ACTIVE, expiresAt: { lte: now } },
+      data: { status: PlaybackSessionStatus.EXPIRED },
+    });
+
+    const activeSessions = await tx.playbackSession.findMany({
+      where: {
+        userId: params.userId,
+        status: PlaybackSessionStatus.ACTIVE,
+        expiresAt: { gt: now },
+      },
+    });
+
+    const activeOtherDevices = new Set(
+      activeSessions.filter((s) => s.deviceId !== device!.id).map((s) => s.deviceId),
+    );
+
+    if (activeOtherDevices.size >= entitlement.maxConcurrentStreams) {
+      await tx.playbackError.create({
+        data: {
+          userId: params.userId,
+          contentId: content.id,
+          errorCode: 'CONCURRENT_DEVICE_LIMIT_EXCEEDED',
+          errorMessage: `Concurrent stream limit of ${entitlement.maxConcurrentStreams} exceeded`,
+        },
+      });
+      throw new ForbiddenError(
+        'CONCURRENT_DEVICE_LIMIT_EXCEEDED',
+        `Concurrent device limit (${entitlement.maxConcurrentStreams}) exceeded. Stop playback on another device.`,
+      );
+    }
+
     const createdSession = await tx.playbackSession.create({
       data: {
         userId: params.userId,

@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { RoleName } from '@prisma/client';
 import { prisma } from '../../database/prisma';
+import { mediaServiceClient } from '../../integrations/mediaServiceClient';
 import { authenticate, requireRoles } from '../../middleware/auth';
 import { sendSuccess } from '../../utils/response';
 
@@ -47,15 +48,31 @@ router.get('/overview', async (_req, res, next) => {
 
 router.get('/viewing', async (_req, res, next) => {
   try {
-    const events = await prisma.viewingEvent.groupBy({
-      by: ['eventType'],
-      _count: { id: true },
-    });
-    const recentErrors = await prisma.playbackError.findMany({
-      orderBy: { createdAt: 'desc' },
-      take: 20,
-    });
-    sendSuccess(res, { eventCounts: events, recentErrors });
+    const [events, rawViewingEvents, recentErrors] = await Promise.all([
+      prisma.viewingEvent.groupBy({
+        by: ['eventType'],
+        _count: { id: true },
+      }),
+      prisma.viewingEvent.findMany({
+        orderBy: { createdAt: 'desc' },
+        take: 250,
+      }),
+      prisma.playbackError.findMany({
+        orderBy: { createdAt: 'desc' },
+        take: 20,
+      }),
+    ]);
+
+    const pythonAggregated = await mediaServiceClient.aggregateViewingAnalytics(
+      rawViewingEvents.map((ev) => ({
+        content_id: ev.contentId,
+        user_id: ev.userId,
+        event_type: ev.eventType,
+        position_seconds: ev.positionSeconds,
+      })),
+    );
+
+    sendSuccess(res, { eventCounts: events, recentErrors, pythonAggregated });
   } catch (err) {
     next(err);
   }

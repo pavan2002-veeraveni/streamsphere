@@ -1,13 +1,13 @@
 import crypto from 'node:crypto';
 import { Router } from 'express';
-import { BillingInterval, Prisma, SubscriptionStatus } from '@prisma/client';
+import { BillingInterval, Prisma, RoleName, SubscriptionStatus } from '@prisma/client';
 import { z } from 'zod';
 import { prisma } from '../../database/prisma';
 import { emailAdapter } from '../../integrations/email';
 import { paymentAdapter } from '../../integrations/payment';
-import { authenticate } from '../../middleware/auth';
+import { authenticate, requireRoles } from '../../middleware/auth';
 import { validateRequest } from '../../middleware/validate';
-import { AppError, ConflictError, NotFoundError, UnauthorizedError } from '../../utils/errors';
+import { ConflictError, NotFoundError, UnauthorizedError } from '../../utils/errors';
 import { sendSuccess } from '../../utils/response';
 import { recordAuditLog } from '../audit/audit.service';
 
@@ -336,11 +336,119 @@ async function applyVerifiedPaymentWebhook(payload: {
         where: { userId: updatedSub.userId, status: 'ACTIVE' },
         data: { status: 'REVOKED', revokedAt: new Date(), revokeReason: 'SUBSCRIPTION_EXPIRED' },
       });
+    } else if (payload.eventType === 'payment.refunded') {
+      if (transaction && transaction.status !== 'REFUNDED') {
+        updatedTx = await tx.subscriptionTransaction.update({
+          where: { id: transaction.id },
+          data: { status: 'REFUNDED', failureReason: payload.failureReason || 'Refunded via webhook' },
+        });
+      }
+      updatedSub = await tx.subscription.update({
+        where: { id: targetSubId },
+        data: {
+          status: SubscriptionStatus.CANCELLED,
+          cancelledAt: new Date(),
+          expiredAt: new Date(),
+          currentPeriodEnd: new Date(),
+          version: { increment: 1 },
+        },
+        include: { plan: true },
+      });
+      await tx.playbackSession.updateMany({
+        where: { userId: updatedSub.userId, status: 'ACTIVE' },
+        data: { status: 'REVOKED', revokedAt: new Date(), revokeReason: 'SUBSCRIPTION_REFUNDED' },
+      });
     }
 
     return { duplicate: false, subscription: updatedSub, transaction: updatedTx };
   });
 }
+
+const refundSchema = z.object({
+  transactionId: z.string().uuid(),
+  idempotencyKey: z.string().min(4).max(128).optional(),
+  reason: z.string().max(300).optional(),
+});
+
+router.post(
+  '/refund',
+  authenticate,
+  requireRoles(RoleName.ADMIN, RoleName.SUBSCRIPTION_SUPPORT),
+  validateRequest({ body: refundSchema }),
+  async (req, res, next) => {
+    try {
+      const txRow = await prisma.subscriptionTransaction.findUnique({
+        where: { id: req.body.transactionId },
+        include: { subscription: { include: { plan: true } } },
+      });
+      if (!txRow) throw new NotFoundError('Transaction not found');
+
+      const idempotencyKey = req.body.idempotencyKey || `refund:${txRow.id}`;
+      const existingWebhook = await prisma.webhookEvent.findUnique({
+        where: { externalEventId: idempotencyKey },
+      });
+
+      if (txRow.status === 'REFUNDED' || existingWebhook) {
+        sendSuccess(
+          res,
+          { transaction: txRow, subscription: txRow.subscription, duplicatePrevented: true },
+          'Refund already processed (idempotent)',
+        );
+        return;
+      }
+
+      if (txRow.status !== 'SUCCEEDED') {
+        throw new ConflictError('Only succeeded transactions can be refunded', 'INVALID_REFUND_STATE');
+      }
+
+      const now = new Date();
+      const result = await prisma.$transaction(async (tx) => {
+        await tx.webhookEvent.create({
+          data: {
+            source: 'refund_api',
+            externalEventId: idempotencyKey,
+            eventType: 'subscription.refunded',
+            payload: { transactionId: txRow.id, reason: req.body.reason ?? 'Support refund' },
+            processed: true,
+          },
+        });
+        const updatedTx = await tx.subscriptionTransaction.update({
+          where: { id: txRow.id },
+          data: { status: 'REFUNDED', failureReason: req.body.reason ?? 'Refunded by support' },
+        });
+        const updatedSub = await tx.subscription.update({
+          where: { id: txRow.subscriptionId },
+          data: {
+            status: SubscriptionStatus.CANCELLED,
+            cancelledAt: now,
+            expiredAt: now,
+            currentPeriodEnd: now,
+            version: { increment: 1 },
+          },
+          include: { plan: true },
+        });
+        await tx.playbackSession.updateMany({
+          where: { userId: txRow.userId, status: 'ACTIVE' },
+          data: { status: 'REVOKED', revokedAt: now, revokeReason: 'SUBSCRIPTION_REFUNDED' },
+        });
+        return { transaction: updatedTx, subscription: updatedSub };
+      });
+
+      await recordAuditLog({
+        actorId: req.user!.userId,
+        action: 'SUBSCRIPTION_REFUNDED',
+        resourceType: 'SubscriptionTransaction',
+        resourceId: txRow.id,
+        requestId: req.requestId,
+        details: { idempotencyKey, amountCents: txRow.amountCents },
+      });
+
+      sendSuccess(res, { ...result, duplicatePrevented: false }, 'Subscription refunded and playback revoked');
+    } catch (err) {
+      next(err);
+    }
+  },
+);
 
 router.post('/webhooks/:provider', async (req, res, next) => {
   try {
@@ -350,7 +458,7 @@ router.post('/webhooks/:provider', async (req, res, next) => {
       await prisma.paymentWebhook
         .create({
           data: {
-            provider: req.params.provider,
+            provider: String(req.params.provider),
             eventId: String(req.body?.eventId || `invalid_${Date.now()}`),
             eventType: String(req.body?.eventType || 'unknown'),
             signatureValid: false,
@@ -364,7 +472,7 @@ router.post('/webhooks/:provider', async (req, res, next) => {
 
     const schema = z.object({
       eventId: z.string().min(3),
-      eventType: z.enum(['payment.succeeded', 'payment.failed', 'subscription.expired']),
+      eventType: z.enum(['payment.succeeded', 'payment.failed', 'subscription.expired', 'payment.refunded']),
       providerTxId: z.string().optional(),
       subscriptionId: z.string().uuid().optional(),
       failureReason: z.string().optional(),

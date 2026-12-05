@@ -1,14 +1,17 @@
 'use client';
 
 import React, { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { HeadphonesIcon } from 'lucide-react';
 import { formatPrice } from '@/lib/utils';
 import { apiClient, extractApiError } from '@/services/api';
+import { useAuth } from '@/store/auth-context';
 import { RoleGuard } from '@/components/layout/RoleGuard';
 import { Badge, Button, Card, ErrorState, Input, LoadingState } from '@/components/common/ui';
 
 function SupportInner() {
+  const { notify } = useAuth();
+  const qc = useQueryClient();
   const [q, setQ] = useState('');
   const [selectedUserId, setSelectedUserId] = useState<string | null>(null);
 
@@ -35,6 +38,21 @@ function SupportInner() {
         transactions: Array<{ id: string; amountCents: number; status: string; providerTxId: string; failureReason?: string }>;
         entitlementEvents: Array<{ id: string; decision: string; reasonCode: string; createdAt: string }>;
       },
+  });
+
+  const refundMutation = useMutation({
+    mutationFn: async (transactionId: string) =>
+      apiClient.post('/subscriptions/refund', {
+        transactionId,
+        idempotencyKey: `refund:${transactionId}`,
+        reason: 'Support portal refund',
+      }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['support', 'profile', selectedUserId] });
+      qc.invalidateQueries({ queryKey: ['support', 'users'] });
+      notify('success', 'Refund processed idempotently and active playback revoked');
+    },
+    onError: (err) => notify('error', extractApiError(err)),
   });
 
   return (
@@ -106,10 +124,22 @@ function SupportInner() {
                 <h3 className="font-semibold text-zinc-200 mb-2">Sandbox Transactions</h3>
                 <div className="space-y-1.5">
                   {profileQuery.data.transactions.slice(0, 6).map((tx) => (
-                    <div key={tx.id} className="flex items-center justify-between border-b border-zinc-800 pb-1">
+                    <div key={tx.id} className="flex items-center justify-between border-b border-zinc-800 pb-1 gap-2">
                       <span className="font-mono text-zinc-300">{tx.providerTxId}</span>
                       <span>{formatPrice(tx.amountCents)}</span>
-                      <Badge tone={tx.status === 'SUCCEEDED' ? 'success' : 'danger'}>{tx.status}</Badge>
+                      <div className="flex items-center gap-2">
+                        <Badge tone={tx.status === 'SUCCEEDED' ? 'success' : 'danger'}>{tx.status}</Badge>
+                        {tx.status === 'SUCCEEDED' && tx.amountCents > 0 && (
+                          <Button
+                            size="sm"
+                            variant="danger"
+                            disabled={refundMutation.isPending}
+                            onClick={() => refundMutation.mutate(tx.id)}
+                          >
+                            Refund
+                          </Button>
+                        )}
+                      </div>
                     </div>
                   ))}
                 </div>

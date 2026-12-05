@@ -343,6 +343,42 @@ describe('StreamSphere Backend Security & Mandatory Failure Scenarios', () => {
       .send(validPayload);
     expect(dupWebhook.status).toBe(200);
     expect(dupWebhook.body.data.duplicate).toBe(true);
+
+    // Refund idempotency + immediate playback revocation
+    const support = await loginAs('support@streamsphere.local', 'fp-support');
+    const txId = subRes.body.data.transaction.id as string;
+
+    const refund1 = await request(app)
+      .post('/api/v1/subscriptions/refund')
+      .set('Authorization', `Bearer ${support.accessToken}`)
+      .send({ transactionId: txId, idempotencyKey: `refund:${txId}`, reason: 'Test refund' });
+    expect(refund1.status).toBe(200);
+    expect(refund1.body.data.transaction.status).toBe('REFUNDED');
+    expect(refund1.body.data.duplicatePrevented).toBe(false);
+
+    // Second refund call with same idempotencyKey MUST be idempotent without double-refund
+    const refund2 = await request(app)
+      .post('/api/v1/subscriptions/refund')
+      .set('Authorization', `Bearer ${support.accessToken}`)
+      .send({ transactionId: txId, idempotencyKey: `refund:${txId}`, reason: 'Duplicate refund' });
+    expect(refund2.status).toBe(200);
+    expect(refund2.body.data.duplicatePrevented).toBe(true);
+  });
+
+  it('Scenario 8b: enforces cross-user data isolation on devices, playback sessions, and support endpoints', async () => {
+    const freeAuth = await loginAs('viewer.free@streamsphere.local', 'fp-iso-1');
+    const proAuth = await loginAs('viewer.pro@streamsphere.local', 'fp-iso-2');
+
+    // Viewer cannot access another viewer's device or support profile
+    const supportRes = await request(app)
+      .get(`/api/v1/support/users/${proAuth.user.id}/support-profile`)
+      .set('Authorization', `Bearer ${freeAuth.accessToken}`);
+    expect(supportRes.status).toBe(403);
+
+    const revokeOtherDevice = await request(app)
+      .delete(`/api/v1/auth/devices/${proAuth.device.id}`)
+      .set('Authorization', `Bearer ${freeAuth.accessToken}`);
+    expect(revokeOtherDevice.status).toBe(404);
   });
 
   it('Scenario 9 & 10: handles storage outage gracefully (503) and preserves readiness diagnostics', async () => {

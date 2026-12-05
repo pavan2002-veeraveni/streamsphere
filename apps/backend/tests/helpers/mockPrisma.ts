@@ -5,7 +5,6 @@ import {
   ContentType,
   ContentVisibility,
   MediaProcessingStatus,
-  PlaylistVisibility,
   PublicationStatus,
   RoleName,
   SubscriptionStatus,

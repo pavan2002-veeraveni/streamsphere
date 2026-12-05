@@ -154,6 +154,47 @@ export class MediaServiceClient {
       return null;
     }
   }
+  public async aggregateViewingAnalytics(events: Array<{
+    content_id: string;
+    user_id?: string | null;
+    event_type: string;
+    position_seconds: number;
+    duration_seconds?: number;
+  }>): Promise<{
+    total_events: number;
+    total_plays: number;
+    total_completes: number;
+    total_errors: number;
+    unique_viewers: number;
+    overall_completion_rate: number;
+    error_rate: number;
+    top_content: Array<{
+      content_id: string;
+      plays: number;
+      completes: number;
+      errors: number;
+      unique_viewers: number;
+      completion_rate: number;
+    }>;
+  } | null> {
+    try {
+      return await this.postJson(
+        '/api/v1/analytics/aggregate',
+        {
+          events: events.map((e) => ({
+            content_id: e.content_id,
+            user_id: e.user_id ?? undefined,
+            event_type: e.event_type,
+            position_seconds: e.position_seconds,
+            duration_seconds: e.duration_seconds ?? 0,
+          })),
+        },
+        4000,
+      );
+    } catch {
+      return null;
+    }
+  }
 }
 
 export const mediaServiceClient = new MediaServiceClient();
