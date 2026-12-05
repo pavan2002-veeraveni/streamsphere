@@ -34,7 +34,14 @@ export function createApp() {
   );
   app.use(
     cors({
-      origin: env.CORS_ORIGIN.split(',').map((s) => s.trim()),
+      origin: (origin, callback) => {
+        if (!origin) return callback(null, true);
+        const allowed = env.CORS_ORIGIN.split(',').map((s) => s.trim());
+        if (allowed.includes(origin) || (process.env.VERCEL === '1' && origin.endsWith('.vercel.app'))) {
+          return callback(null, true);
+        }
+        return callback(null, false);
+      },
       credentials: true,
     }),
   );

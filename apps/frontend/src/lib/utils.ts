@@ -26,6 +26,12 @@ export function formatPrice(cents: number, currency = 'USD'): string {
 export function resolveApiMediaUrl(pathOrUrl?: string | null): string {
   if (!pathOrUrl) return '';
   if (pathOrUrl.startsWith('http://') || pathOrUrl.startsWith('https://')) return pathOrUrl;
-  const apiBase = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api/v1').replace(/\/api\/v1\/?$/, '');
+  const fallbackBase =
+    typeof window !== 'undefined' &&
+    window.location.hostname !== 'localhost' &&
+    window.location.hostname !== '127.0.0.1'
+      ? '/api/v1'
+      : 'http://localhost:4000/api/v1';
+  const apiBase = (process.env.NEXT_PUBLIC_API_URL || fallbackBase).replace(/\/api\/v1\/?$/, '');
   return `${apiBase}${pathOrUrl.startsWith('/') ? pathOrUrl : `/${pathOrUrl}`}`;
 }

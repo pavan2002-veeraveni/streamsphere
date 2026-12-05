@@ -48,6 +48,13 @@ router.get('/assets/:filename', (req, res) => {
   const safeName = path.basename(String(req.params.filename));
   const thumbPath = path.resolve(env.STORAGE_LOCAL_ROOT, 'thumbnails', safeName);
   if (!fs.existsSync(thumbPath)) {
+    if (safeName.endsWith('.svg')) {
+      res.setHeader('Content-Type', 'image/svg+xml');
+      res.send(
+        '<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360" viewBox="0 0 640 360"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#09090b"/><stop offset="100%" stop-color="#dc2626"/></linearGradient></defs><rect width="640" height="360" fill="url(#g)"/><text x="40" y="185" fill="#ffffff" font-family="sans-serif" font-size="34" font-weight="bold">STREAMSPHERE HD</text></svg>',
+      );
+      return;
+    }
     res.status(404).json({ success: false, message: 'Poster asset not found' });
     return;
   }

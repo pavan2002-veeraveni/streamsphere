@@ -60,9 +60,36 @@ export class LocalStorageAdapter {
     };
   }
 
+  private ensureSyntheticAssetIfSeeded(objectKey: string, target: string): void {
+    if (fs.existsSync(target)) return;
+    if (objectKey.endsWith('.mp4') && (objectKey.startsWith('uploads/') || objectKey.includes('sample'))) {
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      const ftyp = Buffer.from([
+        0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70,
+        0x69, 0x73, 0x6f, 0x6d, 0x00, 0x00, 0x02, 0x00,
+        0x69, 0x73, 0x6f, 0x32, 0x6d, 0x70, 0x34, 0x31,
+      ]);
+      const mdatHeader = Buffer.alloc(8);
+      const mdatPayload = Buffer.alloc(1024, 0xaa);
+      mdatHeader.writeUInt32BE(8 + mdatPayload.length, 0);
+      mdatHeader.write('mdat', 4, 'ascii');
+      fs.writeFileSync(target, Buffer.concat([ftyp, mdatHeader, mdatPayload]));
+    } else if (objectKey.endsWith('.svg')) {
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.writeFileSync(
+        target,
+        '<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360" viewBox="0 0 640 360"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#09090b"/><stop offset="100%" stop-color="#dc2626"/></linearGradient></defs><rect width="640" height="360" fill="url(#g)"/><text x="40" y="185" fill="#ffffff" font-family="sans-serif" font-size="34" font-weight="bold">STREAMSPHERE HD</text></svg>',
+        'utf-8',
+      );
+    }
+  }
+
   public async exists(objectKey: string): Promise<boolean> {
     this.assertAvailable();
     const target = this.resolveKey(objectKey);
+    if (process.env.VERCEL === '1') {
+      this.ensureSyntheticAssetIfSeeded(objectKey, target);
+    }
     try {
       const stat = await fs.promises.stat(target);
       return stat.isFile();

@@ -26,7 +26,11 @@ const envSchema = z.object({
   MEDIA_SERVICE_URL: z.string().default('http://localhost:8000'),
   STORAGE_LOCAL_ROOT: z
     .string()
-    .default(path.resolve(process.cwd(), '../../infrastructure/storage')),
+    .default(
+      process.env.VERCEL === '1'
+        ? '/tmp/streamsphere-storage'
+        : path.resolve(process.cwd(), '../../infrastructure/storage'),
+    ),
   MAX_UPLOAD_BYTES: z.coerce.number().int().positive().default(524_288_000),
   RATE_LIMIT_MAX: z.coerce.number().int().positive().default(300),
   SIMULATE_STORAGE_OUTAGE: z
