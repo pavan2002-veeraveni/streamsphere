@@ -2,6 +2,9 @@
   "name": "streamsphere-backend",
   "version": "1.0.0",
   "private": true,
+  "prisma": {
+    "seed": "tsx prisma/seed.ts"
+  },
   "description": "StreamSphere OTT Platform Core Express + TypeScript Backend",
   "scripts": {
     "dev": "tsx watch src/server.ts",

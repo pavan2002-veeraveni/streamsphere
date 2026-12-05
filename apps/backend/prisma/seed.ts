@@ -1,3 +1,13 @@
+import path from 'node:path';
+import fs from 'node:fs';
+import crypto from 'node:crypto';
+import dotenv from 'dotenv';
+dotenv.config({ path: path.resolve(process.cwd(), '../../.env.local'), override: true });
+dotenv.config({ path: path.resolve(process.cwd(), '../../.env') });
+if (process.env.DATABASE_URL_UNPOOLED) {
+  process.env.DATABASE_URL = process.env.DATABASE_URL_UNPOOLED;
+}
+
 import {
   PrismaClient,
   RoleName,
@@ -12,9 +22,6 @@ import {
   ViewingEventType,
 } from '@prisma/client';
 import bcrypt from 'bcryptjs';
-import fs from 'node:fs';
-import path from 'node:path';
-import crypto from 'node:crypto';
 
 const prisma = new PrismaClient();
 
@@ -122,19 +129,14 @@ async function main() {
   console.log('Seeding StreamSphere PostgreSQL database...');
   const sampleMedia = ensureSampleStorageFiles();
 
-  // 1. Permissions & Roles
-  for (const perm of PERMISSIONS) {
-    await prisma.permission.upsert({
-      where: { code: perm.code },
-      update: { description: perm.description },
-      create: perm,
-    });
-  }
+  console.log('[1/7] Seeding permissions & roles...');
+  await prisma.permission.createMany({ data: PERMISSIONS, skipDuplicates: true });
 
   const allPermissions = await prisma.permission.findMany();
   const permByCode = new Map(allPermissions.map((p) => [p.code, p.id]));
 
   const roleRecords: Record<string, string> = {};
+  const rolePermRows: Array<{ roleId: string; permissionId: string }> = [];
   for (const roleName of Object.values(RoleName)) {
     const role = await prisma.role.upsert({
       where: { name: roleName },
@@ -149,16 +151,12 @@ async function main() {
     for (const code of ROLE_PERMISSION_MAP[roleName]) {
       const permissionId = permByCode.get(code);
       if (permissionId) {
-        await prisma.rolePermission.upsert({
-          where: { roleId_permissionId: { roleId: role.id, permissionId } },
-          update: {},
-          create: { roleId: role.id, permissionId },
-        });
+        rolePermRows.push({ roleId: role.id, permissionId });
       }
     }
   }
-
-  // 2. Users
+  await prisma.rolePermission.createMany({ data: rolePermRows, skipDuplicates: true });
+  console.log('[2/7] Seeding users...');
   const passwordHash = await bcrypt.hash('StreamSphere123!', 10);
   const seedUsers = [
     { email: 'admin@streamsphere.local', fullName: 'Aria Vance (Admin)', role: RoleName.ADMIN },
@@ -192,7 +190,7 @@ async function main() {
     });
   }
 
-  // 3. Subscription Plans
+  console.log('[3/7] Seeding subscription plans & subscriptions...');
   const plansData = [
     {
       code: 'FREE',
@@ -295,7 +293,7 @@ async function main() {
     }
   }
 
-  // 5. Categories & Genres
+  console.log('[5/7] Seeding categories, genres & catalog...');
   const categoryDefs = [
     { name: 'Sci-Fi & Cyberpunk', slug: 'sci-fi-cyberpunk', sortOrder: 1 },
     { name: 'Originals & Drama', slug: 'originals-drama', sortOrder: 2 },

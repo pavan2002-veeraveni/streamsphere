@@ -32,7 +32,7 @@ let redisClient: Redis | null = null;
 let redisAvailable = false;
 
 export function getRedisConnection(): Redis | null {
-  if (env.NODE_ENV === 'test' && !process.env.USE_REAL_REDIS) {
+  if ((env.NODE_ENV === 'test' && !process.env.USE_REAL_REDIS) || (process.env.VERCEL === '1' && !process.env.REDIS_URL)) {
     return null;
   }
   if (!redisClient) {
