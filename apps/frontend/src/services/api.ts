@@ -8,31 +8,20 @@ export const API_BASE_URL =
     ? '/api/v1'
     : 'http://localhost:4000/api/v1');
 
-const TOKEN_STORAGE_KEY = 'ss_access_token';
-const REFRESH_STORAGE_KEY = 'ss_refresh_token';
+// Access token kept strictly in memory (never exposed in localStorage);
+// Refresh token is stored exclusively in an httpOnly cookie (`ss_refresh`).
+let memoryAccessToken: string | null = null;
 
 export function getStoredAccessToken(): string | null {
-  if (typeof window === 'undefined') return null;
-  return window.localStorage.getItem(TOKEN_STORAGE_KEY);
+  return memoryAccessToken;
 }
 
-export function getStoredRefreshToken(): string | null {
-  if (typeof window === 'undefined') return null;
-  return window.localStorage.getItem(REFRESH_STORAGE_KEY);
-}
-
-export function setStoredTokens(accessToken: string, refreshToken?: string): void {
-  if (typeof window === 'undefined') return;
-  window.localStorage.setItem(TOKEN_STORAGE_KEY, accessToken);
-  if (refreshToken) {
-    window.localStorage.setItem(REFRESH_STORAGE_KEY, refreshToken);
-  }
+export function setStoredTokens(accessToken: string): void {
+  memoryAccessToken = accessToken;
 }
 
 export function clearStoredTokens(): void {
-  if (typeof window === 'undefined') return;
-  window.localStorage.removeItem(TOKEN_STORAGE_KEY);
-  window.localStorage.removeItem(REFRESH_STORAGE_KEY);
+  memoryAccessToken = null;
 }
 
 export const apiClient = axios.create({
@@ -51,19 +40,16 @@ apiClient.interceptors.request.use((config: InternalAxiosRequestConfig) => {
 
 let refreshPromise: Promise<string | null> | null = null;
 
-async function performRefresh(): Promise<string | null> {
-  const refreshToken = getStoredRefreshToken();
-  if (!refreshToken) return null;
+export async function performRefresh(): Promise<string | null> {
   try {
     const res = await axios.post(
       `${API_BASE_URL}/auth/refresh`,
-      { refreshToken },
+      {},
       { withCredentials: true },
     );
     const nextAccess = res.data?.data?.accessToken as string | undefined;
-    const nextRefresh = res.data?.data?.refreshToken as string | undefined;
     if (nextAccess) {
-      setStoredTokens(nextAccess, nextRefresh);
+      setStoredTokens(nextAccess);
       return nextAccess;
     }
     return null;

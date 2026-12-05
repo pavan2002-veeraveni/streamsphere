@@ -109,7 +109,8 @@ function ensureSampleStorageFiles(): { videoKey: string; thumbKey: string; sizeB
 
   const videoKey = 'uploads/sample-streamsphere-1080p.mp4';
   const videoPath = path.join(storageRoot, videoKey);
-  const videoBuf = createSampleMp4Buffer();
+  const bundledSample = path.resolve(__dirname, 'seed-assets/sample-streamsphere-1080p.mp4');
+  const videoBuf = fs.existsSync(bundledSample) ? fs.readFileSync(bundledSample) : createSampleMp4Buffer();
   fs.writeFileSync(videoPath, videoBuf);
 
   const thumbKey = 'thumbnails/sample-poster.svg';

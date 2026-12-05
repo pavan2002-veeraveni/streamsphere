@@ -45,6 +45,7 @@ router.post('/register', validateRequest({ body: registerSchema }), async (req, 
     res.cookie('ss_refresh', result.refreshToken, {
       httpOnly: true,
       sameSite: 'lax',
+      path: '/',
       secure: process.env.NODE_ENV === 'production',
       maxAge: 7 * 86400_000,
     });
@@ -65,6 +66,7 @@ router.post('/login', validateRequest({ body: loginSchema }), async (req, res, n
     res.cookie('ss_refresh', result.refreshToken, {
       httpOnly: true,
       sameSite: 'lax',
+      path: '/',
       secure: process.env.NODE_ENV === 'production',
       maxAge: 7 * 86400_000,
     });
@@ -90,6 +92,7 @@ router.post('/refresh', validateRequest({ body: refreshSchema }), async (req, re
     res.cookie('ss_refresh', result.refreshToken, {
       httpOnly: true,
       sameSite: 'lax',
+      path: '/',
       secure: process.env.NODE_ENV === 'production',
       maxAge: 7 * 86400_000,
     });
@@ -103,7 +106,7 @@ router.post('/logout', authenticate, async (req, res, next) => {
   try {
     const rawRefresh = req.body?.refreshToken || req.cookies?.ss_refresh;
     await logoutUser(req.user!.userId, rawRefresh);
-    res.clearCookie('ss_refresh');
+    res.clearCookie('ss_refresh', { path: '/' });
     sendSuccess(res, { loggedOut: true }, 'Logged out successfully');
   } catch (err) {
     next(err);

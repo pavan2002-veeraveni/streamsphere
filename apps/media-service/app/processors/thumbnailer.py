@@ -7,6 +7,17 @@ from app.models.schemas import ThumbnailResult
 from app.services.storage_client import LocalStorageClient
 
 
+def _resolve_ffmpeg() -> str | None:
+    system_ffmpeg = shutil.which("ffmpeg")
+    if system_ffmpeg:
+        return system_ffmpeg
+    try:
+        import imageio_ffmpeg  # type: ignore[import-not-found]
+        return imageio_ffmpeg.get_ffmpeg_exe()
+    except Exception:
+        return None
+
+
 def generate_thumbnails(
     file_path: Path,
     media_asset_id: str,
@@ -16,7 +27,7 @@ def generate_thumbnails(
 ) -> list[ThumbnailResult]:
     timestamps = [max(1, min(duration_seconds // 4, 15)), max(2, duration_seconds // 2)]
     results: list[ThumbnailResult] = []
-    ffmpeg_bin = shutil.which("ffmpeg")
+    ffmpeg_bin = _resolve_ffmpeg()
 
     for idx, ts in enumerate(timestamps):
         thumb_key = f"thumbnails/{media_asset_id}_t{idx + 1}.jpg"

@@ -108,3 +108,31 @@ def test_rejects_path_traversal():
         },
     )
     assert res.status_code == 400
+
+
+def test_orchestrate_real_h264_sample_mp4(tmp_path: Path, monkeypatch):
+    real_sample = Path(__file__).resolve().parents[2] / "backend" / "prisma" / "seed-assets" / "sample-streamsphere-1080p.mp4"
+    if not real_sample.exists():
+        return
+    monkeypatch.setenv("STORAGE_LOCAL_ROOT", str(tmp_path))
+    get_settings.cache_clear()
+    storage = LocalStorageClient(root=str(tmp_path))
+    storage.write_bytes("uploads/real-h264.mp4", real_sample.read_bytes())
+
+    res = client.post(
+        "/api/v1/process/orchestrate",
+        headers=_service_headers(),
+        json={
+            "media_asset_id": "asset-real-h264",
+            "storage_key": "uploads/real-h264.mp4",
+            "mime_type": "video/mp4",
+            "original_filename": "real-h264.mp4",
+            "title": "Real H264 Sample",
+        },
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["status"] == "COMPLETED"
+    assert len(body["thumbnails"]) == 2
+    assert all(storage.exists(t["storage_key"]) for t in body["thumbnails"])
+    get_settings.cache_clear()

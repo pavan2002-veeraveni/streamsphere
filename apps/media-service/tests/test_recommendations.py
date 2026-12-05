@@ -98,3 +98,32 @@ def test_invalid_recommendation_limit_returns_422():
         json={"candidates": CANDIDATES, "limit": 999},
     )
     assert res.status_code == 422
+
+
+def test_recommendation_precision_at_k_across_synthetic_cohorts():
+    cohorts = [
+        {
+            "name": "cyberpunk_fan",
+            "watch_history": [
+                {"content_id": "seed-1", "categories": ["sci-fi-cyberpunk"], "genres": ["cyberpunk"], "completion_ratio": 0.9, "watched_seconds": 3000}
+            ],
+            "expected_top_ids": {"c1", "c3"},
+        },
+        {
+            "name": "nature_doc_fan",
+            "watch_history": [
+                {"content_id": "seed-2", "categories": ["documentaries"], "genres": ["nature"], "completion_ratio": 0.95, "watched_seconds": 2500}
+            ],
+            "expected_top_ids": {"c2"},
+        },
+    ]
+    for cohort in cohorts:
+        res = client.post(
+            "/api/v1/recommendations/rank",
+            headers=_headers(),
+            json={"candidates": CANDIDATES, "watch_history": cohort["watch_history"], "limit": 2},
+        )
+        assert res.status_code == 200
+        top_ids = {r["content_id"] for r in res.json()["recommendations"]}
+        assert len(top_ids & cohort["expected_top_ids"]) >= 1, f"Failed precision@2 for {cohort['name']}"
+

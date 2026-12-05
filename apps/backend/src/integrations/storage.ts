@@ -64,6 +64,11 @@ export class LocalStorageAdapter {
     if (fs.existsSync(target)) return;
     if (objectKey.endsWith('.mp4') && (objectKey.startsWith('uploads/') || objectKey.includes('sample'))) {
       fs.mkdirSync(path.dirname(target), { recursive: true });
+      const bundledSample = path.resolve(__dirname, '../../prisma/seed-assets/sample-streamsphere-1080p.mp4');
+      if (fs.existsSync(bundledSample)) {
+        fs.copyFileSync(bundledSample, target);
+        return;
+      }
       const ftyp = Buffer.from([
         0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70,
         0x69, 0x73, 0x6f, 0x6d, 0x00, 0x00, 0x02, 0x00,

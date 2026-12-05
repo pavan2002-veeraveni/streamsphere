@@ -6,7 +6,7 @@ import {
   apiClient,
   clearStoredTokens,
   getStoredAccessToken,
-  getStoredRefreshToken,
+  performRefresh,
   setStoredTokens,
 } from '@/services/api';
 import type { AuthUser } from '@/types';
@@ -52,7 +52,10 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
   }, []);
 
   const refreshProfile = useCallback(async () => {
-    const token = getStoredAccessToken();
+    let token = getStoredAccessToken();
+    if (!token) {
+      token = await performRefresh();
+    }
     if (!token) {
       setUser(null);
       setLoading(false);
@@ -81,7 +84,7 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
       deviceFingerprint: typeof window !== 'undefined' ? `web-${window.navigator.userAgent.slice(0, 24)}` : 'web',
     });
     const data = res.data.data;
-    setStoredTokens(data.accessToken, data.refreshToken);
+    setStoredTokens(data.accessToken);
     setUser(data.user);
     return data.user;
   };
@@ -89,14 +92,14 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
   const register = async (fullName: string, email: string, password: string): Promise<AuthUser> => {
     const res = await apiClient.post('/auth/register', { fullName, email, password });
     const data = res.data.data;
-    setStoredTokens(data.accessToken, data.refreshToken);
+    setStoredTokens(data.accessToken);
     setUser(data.user);
     return data.user;
   };
 
   const logout = async () => {
     try {
-      await apiClient.post('/auth/logout', { refreshToken: getStoredRefreshToken() });
+      await apiClient.post('/auth/logout', {});
     } catch {
       // ignore network failures during logout
     } finally {

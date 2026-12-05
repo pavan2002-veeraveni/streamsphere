@@ -43,9 +43,17 @@ jobs:
           npx prisma validate
           npx prisma generate
           npx prisma migrate deploy
-      - name: Backend TypeScript build & tests
+      - name: Backend TypeScript build & tests (Real Postgres 16)
         working-directory: apps/backend
+        env:
+          DATABASE_URL: postgresql://streamsphere:streamsphere_ci_pw@localhost:5432/streamsphere_test?schema=public
+          DATABASE_URL_UNPOOLED: postgresql://streamsphere:streamsphere_ci_pw@localhost:5432/streamsphere_test?schema=public
+          REDIS_URL: redis://localhost:6379
+          USE_REAL_POSTGRES: "true"
+          USE_REAL_REDIS: "true"
         run: |
+          npx prisma db seed
+          npm run lint
           npm run build
           npm test
       - name: Security dependency audit
@@ -100,6 +108,53 @@ jobs:
           docker build -t streamsphere-backend:${{ github.sha }} ./apps/backend
           docker build -t streamsphere-media:${{ github.sha }} ./apps/media-service
           docker build -t streamsphere-frontend:${{ github.sha }} ./apps/frontend
+
+  playwright-e2e:
+    name: Full-Stack Playwright E2E
+    needs: [backend-ci, python-media-ci, frontend-ci]
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: streamsphere
+          POSTGRES_PASSWORD: streamsphere_ci_pw
+          POSTGRES_DB: streamsphere_e2e
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install all service dependencies
+        run: |
+          cd apps/backend && npm ci && npx prisma generate
+          cd ../frontend && npm ci && npx playwright install chromium
+          cd ../media-service && pip install -r requirements.txt
+      - name: Migrate, seed & boot services
+        env:
+          DATABASE_URL: postgresql://streamsphere:streamsphere_ci_pw@localhost:5432/streamsphere_e2e?schema=public
+          REDIS_URL: redis://localhost:6379
+          NEXT_PUBLIC_API_URL: http://localhost:4000/api/v1
+          MEDIA_SERVICE_URL: http://localhost:8000
+        run: |
+          cd apps/backend && npx prisma migrate deploy && npx prisma db seed
+          cd ../media-service && uvicorn app.main:app --port 8000 &
+          cd ../backend && npm run build && node dist/server.js &
+          cd ../frontend && npm run build && npm run start &
+          sleep 10
+          cd apps/frontend && E2E_BASE_URL=http://localhost:3000 npx playwright test
 
   deploy-staging:
     name: Deploy to Staging (Configured Secrets)

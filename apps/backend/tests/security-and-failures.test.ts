@@ -150,10 +150,11 @@ describe('StreamSphere Backend Security & Mandatory Failure Scenarios', () => {
     const contentId = cat.body.data[0].id as string;
 
     // Register a new viewer and subscribe to BASIC_MONTHLY (maxConcurrentStreams = 2)
+    const devEmail = `device.limit.${Date.now()}@streamsphere.local`;
     const reg = await request(app)
       .post('/api/v1/auth/register')
       .send({
-        email: 'device.limit@streamsphere.local',
+        email: devEmail,
         password: 'Password123!',
         fullName: 'Device Tester',
         deviceFingerprint: 'dev-A',
@@ -167,9 +168,9 @@ describe('StreamSphere Backend Security & Mandatory Failure Scenarios', () => {
     expect(subInit.status).toBe(201);
     expect(subInit.body.data.subscription.status).toBe('ACTIVE');
 
-    const devA = await loginAs('device.limit@streamsphere.local', 'dev-A', 'Password123!');
-    const devB = await loginAs('device.limit@streamsphere.local', 'dev-B', 'Password123!');
-    const devC = await loginAs('device.limit@streamsphere.local', 'dev-C', 'Password123!');
+    const devA = await loginAs(devEmail, 'dev-A', 'Password123!');
+    const devB = await loginAs(devEmail, 'dev-B', 'Password123!');
+    const devC = await loginAs(devEmail, 'dev-C', 'Password123!');
 
     const s1 = await request(app)
       .post('/api/v1/playback/sessions')
