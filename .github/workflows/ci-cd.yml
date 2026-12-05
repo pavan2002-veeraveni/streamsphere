@@ -162,15 +162,38 @@ jobs:
           (cd apps/frontend && E2E_BASE_URL=http://localhost:3000 npx playwright test)
 
   deploy-staging:
-    name: Deploy to Staging (Configured Secrets)
-    needs: [docker-build]
-    if: github.ref == 'refs/heads/main' && vars.STAGING_ENABLED == 'true'
+    name: Deploy & Verify Staging (Vercel)
+    needs: [docker-build, playwright-e2e]
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Deploy via SSH using GitHub Secrets
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Resolve or trigger Vercel Staging deployment
+        id: vercel_target
         env:
-          STAGING_HOST: ${{ secrets.STAGING_HOST }}
-          STAGING_USER: ${{ secrets.STAGING_USER }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
         run: |
-          echo "Staging deployment configured for $STAGING_HOST as $STAGING_USER"
+          if [ -n "${VERCEL_TOKEN:-}" ]; then
+            echo "Deploying preview/staging build via Vercel CLI..."
+            DEPLOY_URL=$(npx --yes vercel deploy --yes)
+            echo "url=$DEPLOY_URL" >> "$GITHUB_OUTPUT"
+          else
+            echo "VERCEL_TOKEN secret not set; verifying Vercel Git-integrated deployment..."
+            echo "url=https://streamsphere-three.vercel.app" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Verify live deployment health & 10-point integration audit
+        env:
+          STREAMSPHERE_AUDIT_URL: ${{ steps.vercel_target.outputs.url }}
+        run: |
+          for i in $(seq 1 15); do
+            if curl -sf "$STREAMSPHERE_AUDIT_URL/health" >/dev/null; then
+              break
+            fi
+            sleep 5
+          done
+          python infrastructure/scripts/integration_audit.py
