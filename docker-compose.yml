@@ -1,0 +1,176 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: streamsphere-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-streamsphere}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-streamsphere_dev_pw}
+      POSTGRES_DB: ${POSTGRES_DB:-streamsphere}
+    ports:
+      - "5432:5432"
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-streamsphere} -d ${POSTGRES_DB:-streamsphere}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - streamsphere-net
+
+  redis:
+    image: redis:7-alpine
+    container_name: streamsphere-redis
+    restart: unless-stopped
+    command: redis-server --appendonly yes
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - streamsphere-net
+
+  media-service:
+    build:
+      context: ./apps/media-service
+      dockerfile: Dockerfile
+    container_name: streamsphere-media-service
+    restart: unless-stopped
+    environment:
+      ENVIRONMENT: ${NODE_ENV:-production}
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-replace_with_32_plus_char_internal_service_token}
+      STORAGE_LOCAL_ROOT: /data/storage
+    volumes:
+      - media_storage:/data/storage
+    ports:
+      - "8000:8000"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 1G
+    networks:
+      - streamsphere-net
+
+  backend:
+    build:
+      context: ./apps/backend
+      dockerfile: Dockerfile
+    container_name: streamsphere-backend
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      media-service:
+        condition: service_healthy
+    environment:
+      NODE_ENV: ${NODE_ENV:-production}
+      BACKEND_PORT: 4000
+      DATABASE_URL: postgresql://${POSTGRES_USER:-streamsphere}:${POSTGRES_PASSWORD:-streamsphere_dev_pw}@postgres:5432/${POSTGRES_DB:-streamsphere}?schema=public
+      REDIS_URL: redis://redis:6379
+      MEDIA_SERVICE_URL: http://media-service:8000
+      STORAGE_LOCAL_ROOT: /data/storage
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:3000,https://localhost}
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:-dev_access_secret_key_change_in_prod_32chars}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-dev_refresh_secret_key_change_in_prod_32chars}
+      PLAYBACK_SIGNING_SECRET: ${PLAYBACK_SIGNING_SECRET:-dev_playback_signing_secret_32chars_min}
+      PAYMENT_WEBHOOK_SECRET: ${PAYMENT_WEBHOOK_SECRET:-dev_payment_webhook_secret_32chars_min}
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-replace_with_32_plus_char_internal_service_token}
+    volumes:
+      - media_storage:/data/storage
+    ports:
+      - "4000:4000"
+    command: sh -c "npx prisma migrate deploy && node dist/server.js"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:4000/health"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+    networks:
+      - streamsphere-net
+
+  worker:
+    build:
+      context: ./apps/backend
+      dockerfile: Dockerfile
+    container_name: streamsphere-worker
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      media-service:
+        condition: service_healthy
+    environment:
+      NODE_ENV: ${NODE_ENV:-production}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-streamsphere}:${POSTGRES_PASSWORD:-streamsphere_dev_pw}@postgres:5432/${POSTGRES_DB:-streamsphere}?schema=public
+      REDIS_URL: redis://redis:6379
+      MEDIA_SERVICE_URL: http://media-service:8000
+      STORAGE_LOCAL_ROOT: /data/storage
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-replace_with_32_plus_char_internal_service_token}
+    volumes:
+      - media_storage:/data/storage
+    command: ["node", "dist/workers/mediaWorker.js"]
+    stop_grace_period: 30s
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 768M
+    networks:
+      - streamsphere-net
+
+  frontend:
+    build:
+      context: ./apps/frontend
+      dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:4000/api/v1}
+    container_name: streamsphere-frontend
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "3000:3000"
+    networks:
+      - streamsphere-net
+
+  nginx:
+    image: nginx:1.27-alpine
+    container_name: streamsphere-nginx
+    restart: unless-stopped
+    depends_on:
+      - frontend
+      - backend
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./infrastructure/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./infrastructure/nginx/certs:/etc/nginx/certs:ro
+    networks:
+      - streamsphere-net
+
+volumes:
+  pg_data:
+  redis_data:
+  media_storage:
+
+networks:
+  streamsphere-net:
+    driver: bridge

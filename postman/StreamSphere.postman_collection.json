@@ -1,0 +1,115 @@
+{
+  "info": {
+    "name": "StreamSphere OTT Platform API v1",
+    "_postman_id": "6c4e2a10-9f1b-4c5e-9a44-112233445566",
+    "description": "Complete REST API collection for StreamSphere OTT streaming, catalog, uploads, playback security, playlists, and subscriptions.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:4000/api/v1" },
+    { "key": "accessToken", "value": "" },
+    { "key": "refreshToken", "value": "" },
+    { "key": "contentId", "value": "" },
+    { "key": "sessionId", "value": "" }
+  ],
+  "item": [
+    {
+      "name": "Auth",
+      "item": [
+        {
+          "name": "Login (Pro Viewer)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/auth/login",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"viewer.pro@streamsphere.local\",\n  \"password\": \"StreamSphere123!\",\n  \"deviceFingerprint\": \"postman-client\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Refresh Token Rotation",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/auth/refresh",
+            "body": { "mode": "raw", "raw": "{\n  \"refreshToken\": \"{{refreshToken}}\"\n}" }
+          }
+        },
+        {
+          "name": "Get Current User",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }],
+            "url": "{{baseUrl}}/auth/me"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Catalog",
+      "item": [
+        { "name": "List Catalog", "request": { "method": "GET", "url": "{{baseUrl}}/catalog?sort=popular" } },
+        { "name": "Featured", "request": { "method": "GET", "url": "{{baseUrl}}/catalog/featured" } },
+        { "name": "Recommended", "request": { "method": "GET", "url": "{{baseUrl}}/catalog/recommended" } },
+        { "name": "Content Details", "request": { "method": "GET", "url": "{{baseUrl}}/catalog/{{contentId}}" } }
+      ]
+    },
+    {
+      "name": "Playback Security",
+      "item": [
+        {
+          "name": "Create Playback Session",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{accessToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "url": "{{baseUrl}}/playback/sessions",
+            "body": { "mode": "raw", "raw": "{\n  \"contentId\": \"{{contentId}}\"\n}" }
+          }
+        },
+        {
+          "name": "Sync Watch Progress",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{accessToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "url": "{{baseUrl}}/playback/progress",
+            "body": { "mode": "raw", "raw": "{\n  \"contentId\": \"{{contentId}}\",\n  \"positionSeconds\": 320,\n  \"durationSeconds\": 3600\n}" }
+          }
+        },
+        {
+          "name": "Revoke Playback Session",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }],
+            "url": "{{baseUrl}}/playback/sessions/{{sessionId}}/revoke"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Subscriptions",
+      "item": [
+        { "name": "List Plans", "request": { "method": "GET", "url": "{{baseUrl}}/subscriptions/plans" } },
+        {
+          "name": "Subscribe (Sandbox)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{accessToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "url": "{{baseUrl}}/subscriptions",
+            "body": { "mode": "raw", "raw": "{\n  \"planCode\": \"PRO_ANNUAL\",\n  \"autoConfirmSandbox\": true\n}" }
+          }
+        }
+      ]
+    }
+  ]
+}

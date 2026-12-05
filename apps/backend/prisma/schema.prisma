@@ -1,0 +1,887 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================================================
+// ENUMS
+// ============================================================================
+
+enum UserStatus {
+  ACTIVE
+  SUSPENDED
+  DELETED
+}
+
+enum RoleName {
+  VIEWER
+  CONTENT_EDITOR
+  MEDIA_OPS
+  SUBSCRIPTION_SUPPORT
+  ADMIN
+}
+
+enum ContentType {
+  MOVIE
+  SERIES
+  EPISODE
+  DOCUMENTARY
+  TRAILER
+}
+
+enum PublicationStatus {
+  DRAFT
+  IN_REVIEW
+  PUBLISHED
+  ARCHIVED
+}
+
+enum ContentVisibility {
+  PUBLIC
+  SUBSCRIBER_ONLY
+  PRIVATE
+}
+
+enum SubscriptionTier {
+  FREE
+  BASIC
+  PRO
+}
+
+enum BillingInterval {
+  FREE
+  MONTHLY
+  ANNUAL
+}
+
+enum SubscriptionStatus {
+  TRIALING
+  ACTIVE
+  PAST_DUE
+  CANCELLED
+  EXPIRED
+}
+
+enum TransactionStatus {
+  PENDING
+  SUCCEEDED
+  FAILED
+  REFUNDED
+}
+
+enum MediaProcessingStatus {
+  PENDING
+  UPLOADING
+  UPLOADED
+  QUEUED
+  PROCESSING
+  COMPLETED
+  FAILED
+  CANCELLED
+}
+
+enum PlaybackSessionStatus {
+  ACTIVE
+  EXPIRED
+  REVOKED
+  ENDED
+}
+
+enum PlaylistVisibility {
+  PRIVATE
+  PUBLIC
+}
+
+enum EntitlementDecision {
+  GRANTED
+  DENIED
+}
+
+enum ViewingEventType {
+  PLAY_START
+  HEARTBEAT
+  PAUSE
+  SEEK
+  COMPLETE
+  ERROR
+}
+
+enum NotificationChannel {
+  EMAIL
+  IN_APP
+}
+
+enum NotificationStatus {
+  PENDING
+  SENT
+  FAILED
+}
+
+// ============================================================================
+// 7.1 USER AND AUTHENTICATION
+// ============================================================================
+
+model User {
+  id            String     @id @default(uuid())
+  email         String     @unique
+  passwordHash  String     @map("password_hash")
+  fullName      String     @map("full_name")
+  avatarUrl     String?    @map("avatar_url")
+  status        UserStatus @default(ACTIVE)
+  emailVerified Boolean    @default(false) @map("email_verified")
+  deletedAt     DateTime?  @map("deleted_at")
+  createdAt     DateTime   @default(now()) @map("created_at")
+  updatedAt     DateTime   @updatedAt @map("updated_at")
+
+  userRoles         UserRole[]
+  refreshTokens     RefreshToken[]
+  devices           UserDevice[]
+  loginSessions     LoginSession[]
+  authoredContents  Content[]                 @relation("ContentAuthor")
+  uploadedAssets    MediaAsset[]              @relation("AssetUploader")
+  uploadSessions    UploadSession[]
+  subscriptions     Subscription[]
+  transactions      SubscriptionTransaction[]
+  entitlementEvents EntitlementEvent[]
+  playbackSessions  PlaybackSession[]
+  watchProgress     WatchProgress[]
+  watchHistory      WatchHistory[]
+  viewingEvents     ViewingEvent[]
+  playbackErrors    PlaybackError[]
+  playlists         Playlist[]
+  notifications     Notification[]
+  auditLogs         AuditLog[]                @relation("AuditActor")
+
+  @@index([status, deletedAt])
+  @@map("users")
+}
+
+model Role {
+  id          String   @id @default(uuid())
+  name        RoleName @unique
+  description String
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  userRoles       UserRole[]
+  rolePermissions RolePermission[]
+
+  @@map("roles")
+}
+
+model Permission {
+  id          String   @id @default(uuid())
+  code        String   @unique
+  description String
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  rolePermissions RolePermission[]
+
+  @@map("permissions")
+}
+
+model UserRole {
+  id         String   @id @default(uuid())
+  userId     String   @map("user_id")
+  roleId     String   @map("role_id")
+  assignedAt DateTime @default(now()) @map("assigned_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role Role @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, roleId])
+  @@map("user_roles")
+}
+
+model RolePermission {
+  id           String @id @default(uuid())
+  roleId       String @map("role_id")
+  permissionId String @map("permission_id")
+
+  role       Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@unique([roleId, permissionId])
+  @@map("role_permissions")
+}
+
+model RefreshToken {
+  id                String    @id @default(uuid())
+  userId            String    @map("user_id")
+  tokenHash         String    @unique @map("token_hash")
+  familyId          String    @map("family_id")
+  deviceId          String?   @map("device_id")
+  expiresAt         DateTime  @map("expires_at")
+  revokedAt         DateTime? @map("revoked_at")
+  replacedByTokenId String?   @map("replaced_by_token_id")
+  createdAt         DateTime  @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, familyId])
+  @@index([expiresAt])
+  @@map("refresh_tokens")
+}
+
+model UserDevice {
+  id                String   @id @default(uuid())
+  userId            String   @map("user_id")
+  deviceFingerprint String   @map("device_fingerprint")
+  deviceName        String   @map("device_name")
+  deviceType        String   @default("WEB") @map("device_type")
+  userAgent         String?  @map("user_agent")
+  lastSeenAt        DateTime @default(now()) @map("last_seen_at")
+  isRevoked         Boolean  @default(false) @map("is_revoked")
+  createdAt         DateTime @default(now()) @map("created_at")
+
+  user             User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  loginSessions    LoginSession[]
+  playbackSessions PlaybackSession[]
+
+  @@unique([userId, deviceFingerprint])
+  @@index([userId, isRevoked])
+  @@map("user_devices")
+}
+
+model LoginSession {
+  id        String    @id @default(uuid())
+  userId    String    @map("user_id")
+  deviceId  String?   @map("device_id")
+  ipAddress String?   @map("ip_address")
+  userAgent String?   @map("user_agent")
+  expiresAt DateTime  @map("expires_at")
+  revokedAt DateTime? @map("revoked_at")
+  createdAt DateTime  @default(now()) @map("created_at")
+
+  user   User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  device UserDevice? @relation(fields: [deviceId], references: [id], onDelete: SetNull)
+
+  @@index([userId, revokedAt])
+  @@map("login_sessions")
+}
+
+// ============================================================================
+// 7.2 CONTENT CATALOG
+// ============================================================================
+
+model Content {
+  id                String            @id @default(uuid())
+  slug              String            @unique
+  title             String
+  description       String
+  synopsis          String
+  releaseYear       Int               @map("release_year")
+  durationSeconds   Int               @default(0) @map("duration_seconds")
+  language          String            @default("en")
+  ageRating         String            @default("PG-13") @map("age_rating")
+  contentType       ContentType       @default(MOVIE) @map("content_type")
+  thumbnailUrl      String?           @map("thumbnail_url")
+  posterUrl         String?           @map("poster_url")
+  trailerUrl        String?           @map("trailer_url")
+  publicationStatus PublicationStatus @default(DRAFT) @map("publication_status")
+  visibility        ContentVisibility @default(SUBSCRIBER_ONLY)
+  requiredTier      SubscriptionTier  @default(BASIC) @map("required_tier")
+  isFeatured        Boolean           @default(false) @map("is_featured")
+  popularityScore   Float             @default(0) @map("popularity_score")
+  createdById       String            @map("created_by_id")
+  publishedAt       DateTime?         @map("published_at")
+  deletedAt         DateTime?         @map("deleted_at")
+  createdAt         DateTime          @default(now()) @map("created_at")
+  updatedAt         DateTime          @updatedAt @map("updated_at")
+
+  createdBy         User               @relation("ContentAuthor", fields: [createdById], references: [id])
+  categories        ContentCategory[]
+  genres            ContentGenre[]
+  metadata          ContentMetadata?
+  cast              ContentCast[]
+  tags              ContentTag[]
+  mediaAssets       MediaAsset[]
+  entitlementRules  EntitlementRule[]
+  entitlementEvents EntitlementEvent[]
+  playbackSessions  PlaybackSession[]
+  watchProgress     WatchProgress[]
+  watchHistory      WatchHistory[]
+  viewingEvents     ViewingEvent[]
+  playbackErrors    PlaybackError[]
+  playlistItems     PlaylistItem[]
+
+  @@index([publicationStatus, visibility, deletedAt, createdAt])
+  @@index([popularityScore(sort: Desc)])
+  @@index([isFeatured, publicationStatus])
+  @@map("contents")
+}
+
+model Category {
+  id          String   @id @default(uuid())
+  name        String   @unique
+  slug        String   @unique
+  description String?
+  sortOrder   Int      @default(0) @map("sort_order")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  contents ContentCategory[]
+
+  @@map("categories")
+}
+
+model ContentCategory {
+  contentId  String @map("content_id")
+  categoryId String @map("category_id")
+
+  content  Content  @relation(fields: [contentId], references: [id], onDelete: Cascade)
+  category Category @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+
+  @@id([contentId, categoryId])
+  @@map("content_categories")
+}
+
+model Genre {
+  id   String @id @default(uuid())
+  name String @unique
+  slug String @unique
+
+  contents ContentGenre[]
+
+  @@map("genres")
+}
+
+model ContentGenre {
+  contentId String @map("content_id")
+  genreId   String @map("genre_id")
+
+  content Content @relation(fields: [contentId], references: [id], onDelete: Cascade)
+  genre   Genre   @relation(fields: [genreId], references: [id], onDelete: Cascade)
+
+  @@id([contentId, genreId])
+  @@map("content_genres")
+}
+
+model ContentMetadata {
+  id                 String  @id @default(uuid())
+  contentId          String  @unique @map("content_id")
+  director           String?
+  studio             String?
+  country            String?
+  imdbRating         Float?  @map("imdb_rating")
+  subtitlesAvailable Json?   @map("subtitles_available")
+  audioTracks        Json?   @map("audio_tracks")
+  extra              Json?
+
+  content Content @relation(fields: [contentId], references: [id], onDelete: Cascade)
+
+  @@map("content_metadata")
+}
+
+model ContentCast {
+  id           String @id @default(uuid())
+  contentId    String @map("content_id")
+  personName   String @map("person_name")
+  roleName     String @map("role_name")
+  billingOrder Int    @default(0) @map("billing_order")
+
+  content Content @relation(fields: [contentId], references: [id], onDelete: Cascade)
+
+  @@index([contentId, billingOrder])
+  @@map("content_cast")
+}
+
+model ContentTag {
+  id        String @id @default(uuid())
+  contentId String @map("content_id")
+  tag       String
+
+  content Content @relation(fields: [contentId], references: [id], onDelete: Cascade)
+
+  @@unique([contentId, tag])
+  @@map("content_tags")
+}
+
+// ============================================================================
+// 7.3 MEDIA MANAGEMENT
+// ============================================================================
+
+model MediaAsset {
+  id               String                @id @default(uuid())
+  contentId        String?               @map("content_id")
+  uploadedById     String                @map("uploaded_by_id")
+  originalFilename String                @map("original_filename")
+  mimeType         String                @map("mime_type")
+  fileSizeBytes    Int                   @default(0) @map("file_size_bytes")
+  storageKey       String                @unique @map("storage_key")
+  checksumSha256   String?               @map("checksum_sha256")
+  durationSeconds  Int?                  @map("duration_seconds")
+  width            Int?
+  height           Int?
+  codec            String?
+  status           MediaProcessingStatus @default(PENDING)
+  deletedAt        DateTime?             @map("deleted_at")
+  createdAt        DateTime              @default(now()) @map("created_at")
+  updatedAt        DateTime              @updatedAt @map("updated_at")
+
+  content          Content?          @relation(fields: [contentId], references: [id], onDelete: SetNull)
+  uploadedBy       User              @relation("AssetUploader", fields: [uploadedById], references: [id])
+  renditions       MediaRendition[]
+  thumbnails       MediaThumbnail[]
+  uploadSessions   UploadSession[]
+  processingJobs   ProcessingJob[]
+  storageObjects   StorageObject[]
+  playbackSessions PlaybackSession[]
+
+  @@index([contentId, status])
+  @@index([status, deletedAt])
+  @@map("media_assets")
+}
+
+model MediaRendition {
+  id           String                @id @default(uuid())
+  mediaAssetId String                @map("media_asset_id")
+  qualityLabel String                @map("quality_label")
+  format       String
+  bitrateKbps  Int                   @map("bitrate_kbps")
+  width        Int
+  height       Int
+  storageKey   String                @map("storage_key")
+  status       MediaProcessingStatus @default(COMPLETED)
+  createdAt    DateTime              @default(now()) @map("created_at")
+
+  mediaAsset MediaAsset @relation(fields: [mediaAssetId], references: [id], onDelete: Cascade)
+
+  @@unique([mediaAssetId, qualityLabel, format])
+  @@map("media_renditions")
+}
+
+model UploadSession {
+  id                String                @id @default(uuid())
+  mediaAssetId      String                @map("media_asset_id")
+  userId            String                @map("user_id")
+  expectedSizeBytes Int                   @map("expected_size_bytes")
+  receivedBytes     Int                   @default(0) @map("received_bytes")
+  mimeType          String                @map("mime_type")
+  status            MediaProcessingStatus @default(PENDING)
+  expiresAt         DateTime              @map("expires_at")
+  completedAt       DateTime?             @map("completed_at")
+  createdAt         DateTime              @default(now()) @map("created_at")
+
+  mediaAsset MediaAsset @relation(fields: [mediaAssetId], references: [id], onDelete: Cascade)
+  user       User       @relation(fields: [userId], references: [id])
+
+  @@index([userId, status])
+  @@map("upload_sessions")
+}
+
+model ProcessingJob {
+  id             String                @id @default(uuid())
+  mediaAssetId   String                @map("media_asset_id")
+  idempotencyKey String                @unique @map("idempotency_key")
+  bullmqJobId    String?               @map("bullmq_job_id")
+  jobType        String                @default("TRANSCODE_AND_ANALYZE") @map("job_type")
+  status         MediaProcessingStatus @default(QUEUED)
+  attempts       Int                   @default(0)
+  maxAttempts    Int                   @default(3) @map("max_attempts")
+  startedAt      DateTime?             @map("started_at")
+  completedAt    DateTime?             @map("completed_at")
+  errorMessage   String?               @map("error_message")
+  createdAt      DateTime              @default(now()) @map("created_at")
+  updatedAt      DateTime              @updatedAt @map("updated_at")
+
+  mediaAsset MediaAsset      @relation(fields: [mediaAssetId], references: [id], onDelete: Cascade)
+  logs       ProcessingLog[]
+  failures   JobFailure[]
+
+  @@index([status, createdAt])
+  @@map("processing_jobs")
+}
+
+model ProcessingLog {
+  id              String   @id @default(uuid())
+  processingJobId String   @map("processing_job_id")
+  level           String   @default("INFO")
+  message         String
+  context         Json?
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  processingJob ProcessingJob @relation(fields: [processingJobId], references: [id], onDelete: Cascade)
+
+  @@index([processingJobId, createdAt])
+  @@map("processing_logs")
+}
+
+model MediaThumbnail {
+  id               String   @id @default(uuid())
+  mediaAssetId     String   @map("media_asset_id")
+  storageKey       String   @map("storage_key")
+  width            Int
+  height           Int
+  timestampSeconds Int      @default(0) @map("timestamp_seconds")
+  isPrimary        Boolean  @default(false) @map("is_primary")
+  createdAt        DateTime @default(now()) @map("created_at")
+
+  mediaAsset MediaAsset @relation(fields: [mediaAssetId], references: [id], onDelete: Cascade)
+
+  @@map("media_thumbnails")
+}
+
+model StorageObject {
+  id           String   @id @default(uuid())
+  mediaAssetId String?  @map("media_asset_id")
+  bucket       String   @default("streamsphere-private")
+  objectKey    String   @unique @map("object_key")
+  contentType  String   @map("content_type")
+  sizeBytes    Int      @map("size_bytes")
+  etag         String
+  isPrivate    Boolean  @default(true) @map("is_private")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  mediaAsset MediaAsset? @relation(fields: [mediaAssetId], references: [id], onDelete: SetNull)
+
+  @@map("storage_objects")
+}
+
+// ============================================================================
+// 7.4 SUBSCRIPTION AND ENTITLEMENTS
+// ============================================================================
+
+model SubscriptionPlan {
+  id                   String           @id @default(uuid())
+  code                 String           @unique
+  name                 String
+  description          String
+  tier                 SubscriptionTier
+  billingInterval      BillingInterval  @map("billing_interval")
+  priceCents           Int              @map("price_cents")
+  currency             String           @default("USD")
+  maxConcurrentStreams Int              @default(1) @map("max_concurrent_streams")
+  maxVideoQuality      String           @default("720p") @map("max_video_quality")
+  trialDays            Int              @default(0) @map("trial_days")
+  isActive             Boolean          @default(true) @map("is_active")
+  createdAt            DateTime         @default(now()) @map("created_at")
+  updatedAt            DateTime         @updatedAt @map("updated_at")
+
+  subscriptions    Subscription[]
+  entitlementRules EntitlementRule[]
+
+  @@map("subscription_plans")
+}
+
+model Subscription {
+  id                     String             @id @default(uuid())
+  userId                 String             @map("user_id")
+  planId                 String             @map("plan_id")
+  status                 SubscriptionStatus @default(ACTIVE)
+  currentPeriodStart     DateTime           @map("current_period_start")
+  currentPeriodEnd       DateTime           @map("current_period_end")
+  cancelAtPeriodEnd      Boolean            @default(false) @map("cancel_at_period_end")
+  cancelledAt            DateTime?          @map("cancelled_at")
+  expiredAt              DateTime?          @map("expired_at")
+  providerSubscriptionId String?            @map("provider_subscription_id")
+  version                Int                @default(1)
+  createdAt              DateTime           @default(now()) @map("created_at")
+  updatedAt              DateTime           @updatedAt @map("updated_at")
+
+  user         User                      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  plan         SubscriptionPlan          @relation(fields: [planId], references: [id])
+  transactions SubscriptionTransaction[]
+
+  @@index([userId, status, currentPeriodEnd])
+  @@map("subscriptions")
+}
+
+model SubscriptionTransaction {
+  id             String            @id @default(uuid())
+  subscriptionId String            @map("subscription_id")
+  userId         String            @map("user_id")
+  amountCents    Int               @map("amount_cents")
+  currency       String            @default("USD")
+  status         TransactionStatus @default(PENDING)
+  provider       String            @default("sandbox_pay")
+  providerTxId   String            @unique @map("provider_tx_id")
+  idempotencyKey String            @unique @map("idempotency_key")
+  failureReason  String?           @map("failure_reason")
+  createdAt      DateTime          @default(now()) @map("created_at")
+
+  subscription Subscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@map("subscription_transactions")
+}
+
+model PaymentWebhook {
+  id             String    @id @default(uuid())
+  provider       String
+  eventId        String    @unique @map("event_id")
+  eventType      String    @map("event_type")
+  signatureValid Boolean   @map("signature_valid")
+  payload        Json
+  processedAt    DateTime? @map("processed_at")
+  status         String    @default("RECEIVED")
+  createdAt      DateTime  @default(now()) @map("created_at")
+
+  @@map("payment_webhooks")
+}
+
+model EntitlementRule {
+  id           String           @id @default(uuid())
+  contentId    String?          @map("content_id")
+  planId       String?          @map("plan_id")
+  requiredTier SubscriptionTier @map("required_tier")
+  allowTrial   Boolean          @default(true) @map("allow_trial")
+  isActive     Boolean          @default(true) @map("is_active")
+  createdAt    DateTime         @default(now()) @map("created_at")
+
+  content Content?          @relation(fields: [contentId], references: [id], onDelete: Cascade)
+  plan    SubscriptionPlan? @relation(fields: [planId], references: [id], onDelete: Cascade)
+
+  @@index([contentId, isActive])
+  @@map("entitlement_rules")
+}
+
+model EntitlementEvent {
+  id                String              @id @default(uuid())
+  userId            String              @map("user_id")
+  contentId         String?             @map("content_id")
+  playbackSessionId String?             @map("playback_session_id")
+  decision          EntitlementDecision
+  reasonCode        String              @map("reason_code")
+  metadata          Json?
+  createdAt         DateTime            @default(now()) @map("created_at")
+
+  user    User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  content Content? @relation(fields: [contentId], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt])
+  @@map("entitlement_events")
+}
+
+// ============================================================================
+// 7.5 PLAYBACK AND VIEWING
+// ============================================================================
+
+model PlaybackSession {
+  id              String                @id @default(uuid())
+  userId          String                @map("user_id")
+  contentId       String                @map("content_id")
+  mediaAssetId    String                @map("media_asset_id")
+  deviceId        String                @map("device_id")
+  status          PlaybackSessionStatus @default(ACTIVE)
+  ipAddress       String?               @map("ip_address")
+  lastHeartbeatAt DateTime              @default(now()) @map("last_heartbeat_at")
+  expiresAt       DateTime              @map("expires_at")
+  revokedAt       DateTime?             @map("revoked_at")
+  revokeReason    String?               @map("revoke_reason")
+  createdAt       DateTime              @default(now()) @map("created_at")
+
+  user           User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  content        Content         @relation(fields: [contentId], references: [id], onDelete: Cascade)
+  mediaAsset     MediaAsset      @relation(fields: [mediaAssetId], references: [id], onDelete: Cascade)
+  device         UserDevice      @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+  tokens         PlaybackToken[]
+  playbackErrors PlaybackError[]
+
+  @@index([userId, status, expiresAt])
+  @@map("playback_sessions")
+}
+
+model PlaybackToken {
+  id                String    @id @default(uuid())
+  playbackSessionId String    @map("playback_session_id")
+  jti               String    @unique
+  tokenHash         String    @map("token_hash")
+  expiresAt         DateTime  @map("expires_at")
+  revokedAt         DateTime? @map("revoked_at")
+  lastUsedAt        DateTime? @map("last_used_at")
+  createdAt         DateTime  @default(now()) @map("created_at")
+
+  playbackSession PlaybackSession @relation(fields: [playbackSessionId], references: [id], onDelete: Cascade)
+
+  @@index([playbackSessionId, revokedAt])
+  @@map("playback_tokens")
+}
+
+model WatchProgress {
+  id              String   @id @default(uuid())
+  userId          String   @map("user_id")
+  contentId       String   @map("content_id")
+  positionSeconds Int      @default(0) @map("position_seconds")
+  durationSeconds Int      @default(0) @map("duration_seconds")
+  completionRatio Float    @default(0) @map("completion_ratio")
+  completed       Boolean  @default(false)
+  lastWatchedAt   DateTime @default(now()) @map("last_watched_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  content Content @relation(fields: [contentId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, contentId])
+  @@index([userId, lastWatchedAt(sort: Desc)])
+  @@map("watch_progress")
+}
+
+model WatchHistory {
+  id                String   @id @default(uuid())
+  userId            String   @map("user_id")
+  contentId         String   @map("content_id")
+  playbackSessionId String?  @map("playback_session_id")
+  watchedSeconds    Int      @default(0) @map("watched_seconds")
+  watchedAt         DateTime @default(now()) @map("watched_at")
+
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  content Content @relation(fields: [contentId], references: [id], onDelete: Cascade)
+
+  @@index([userId, watchedAt(sort: Desc)])
+  @@map("watch_history")
+}
+
+model ViewingEvent {
+  id              String           @id @default(uuid())
+  userId          String?          @map("user_id")
+  contentId       String           @map("content_id")
+  eventType       ViewingEventType @map("event_type")
+  positionSeconds Int              @default(0) @map("position_seconds")
+  metadata        Json?
+  createdAt       DateTime         @default(now()) @map("created_at")
+
+  user    User?   @relation(fields: [userId], references: [id], onDelete: SetNull)
+  content Content @relation(fields: [contentId], references: [id], onDelete: Cascade)
+
+  @@index([contentId, eventType, createdAt])
+  @@map("viewing_events")
+}
+
+model PlaybackError {
+  id                String   @id @default(uuid())
+  playbackSessionId String?  @map("playback_session_id")
+  userId            String?  @map("user_id")
+  contentId         String?  @map("content_id")
+  errorCode         String   @map("error_code")
+  errorMessage      String   @map("error_message")
+  context           Json?
+  createdAt         DateTime @default(now()) @map("created_at")
+
+  playbackSession PlaybackSession? @relation(fields: [playbackSessionId], references: [id], onDelete: SetNull)
+  user            User?            @relation(fields: [userId], references: [id], onDelete: SetNull)
+  content         Content?         @relation(fields: [contentId], references: [id], onDelete: SetNull)
+
+  @@index([errorCode, createdAt])
+  @@map("playback_errors")
+}
+
+// ============================================================================
+// 7.6 PLAYLISTS
+// ============================================================================
+
+model Playlist {
+  id          String             @id @default(uuid())
+  userId      String             @map("user_id")
+  name        String
+  description String?
+  visibility  PlaylistVisibility @default(PRIVATE)
+  deletedAt   DateTime?          @map("deleted_at")
+  createdAt   DateTime           @default(now()) @map("created_at")
+  updatedAt   DateTime           @updatedAt @map("updated_at")
+
+  user  User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  items PlaylistItem[]
+
+  @@index([userId, deletedAt])
+  @@map("playlists")
+}
+
+model PlaylistItem {
+  id         String   @id @default(uuid())
+  playlistId String   @map("playlist_id")
+  contentId  String   @map("content_id")
+  sortOrder  Int      @default(0) @map("sort_order")
+  addedAt    DateTime @default(now()) @map("added_at")
+
+  playlist Playlist @relation(fields: [playlistId], references: [id], onDelete: Cascade)
+  content  Content  @relation(fields: [contentId], references: [id], onDelete: Cascade)
+
+  @@unique([playlistId, contentId])
+  @@index([playlistId, sortOrder])
+  @@map("playlist_items")
+}
+
+// ============================================================================
+// 7.7 SYSTEM OPERATIONS
+// ============================================================================
+
+model Notification {
+  id        String              @id @default(uuid())
+  userId    String              @map("user_id")
+  channel   NotificationChannel @default(EMAIL)
+  type      String
+  title     String
+  body      String
+  status    NotificationStatus  @default(PENDING)
+  readAt    DateTime?           @map("read_at")
+  createdAt DateTime            @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@map("notifications")
+}
+
+model AuditLog {
+  id           String   @id @default(uuid())
+  actorId      String?  @map("actor_id")
+  action       String
+  resourceType String   @map("resource_type")
+  resourceId   String?  @map("resource_id")
+  ipAddress    String?  @map("ip_address")
+  requestId    String?  @map("request_id")
+  details      Json?
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  actor User? @relation("AuditActor", fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([createdAt(sort: Desc)])
+  @@index([resourceType, resourceId])
+  @@map("audit_logs")
+}
+
+model SystemSetting {
+  key         String   @id
+  value       Json
+  description String?
+  updatedById String?  @map("updated_by_id")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@map("system_settings")
+}
+
+model JobFailure {
+  id              String    @id @default(uuid())
+  processingJobId String?   @map("processing_job_id")
+  queueName       String    @map("queue_name")
+  jobId           String    @map("job_id")
+  errorName       String    @map("error_name")
+  errorMessage    String    @map("error_message")
+  stackTrace      String?   @map("stack_trace")
+  attemptsMade    Int       @default(1) @map("attempts_made")
+  resolvedAt      DateTime? @map("resolved_at")
+  createdAt       DateTime  @default(now()) @map("created_at")
+
+  processingJob ProcessingJob? @relation(fields: [processingJobId], references: [id], onDelete: SetNull)
+
+  @@index([queueName, createdAt])
+  @@map("job_failures")
+}
+
+model WebhookEvent {
+  id              String   @id @default(uuid())
+  source          String
+  externalEventId String   @unique @map("external_event_id")
+  eventType       String   @map("event_type")
+  payload         Json
+  processed       Boolean  @default(false)
+  error           String?
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  @@map("webhook_events")
+}

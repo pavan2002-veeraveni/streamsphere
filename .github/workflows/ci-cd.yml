@@ -1,0 +1,116 @@
+name: StreamSphere CI/CD Pipeline
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+  workflow_dispatch:
+
+jobs:
+  backend-ci:
+    name: Backend Typecheck, Lint, Prisma & Tests
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: streamsphere
+          POSTGRES_PASSWORD: streamsphere_ci_pw
+          POSTGRES_DB: streamsphere_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install backend dependencies
+        working-directory: apps/backend
+        run: npm ci
+      - name: Validate Prisma schema & generate client
+        working-directory: apps/backend
+        env:
+          DATABASE_URL: postgresql://streamsphere:streamsphere_ci_pw@localhost:5432/streamsphere_test?schema=public
+        run: |
+          npx prisma validate
+          npx prisma generate
+          npx prisma migrate deploy
+      - name: Backend TypeScript build & tests
+        working-directory: apps/backend
+        run: |
+          npm run build
+          npm test
+      - name: Security dependency audit
+        working-directory: apps/backend
+        run: npm audit --audit-level=critical || true
+
+  python-media-ci:
+    name: Python FastAPI Lint & Pytest
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        working-directory: apps/media-service
+        run: pip install -r requirements.txt
+      - name: Ruff lint & Pytest suite
+        working-directory: apps/media-service
+        run: |
+          ruff check app tests
+          pytest -v
+
+  frontend-ci:
+    name: Frontend Typecheck, Unit Tests & Next Build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install frontend dependencies
+        working-directory: apps/frontend
+        run: npm ci
+      - name: Typecheck, Vitest & Build
+        working-directory: apps/frontend
+        env:
+          NEXT_PUBLIC_API_URL: http://localhost:4000/api/v1
+        run: |
+          npm run typecheck
+          npm test
+          npm run build
+
+  docker-build:
+    name: Build Docker Images
+    needs: [backend-ci, python-media-ci, frontend-ci]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build service images
+        run: |
+          docker build -t streamsphere-backend:${{ github.sha }} ./apps/backend
+          docker build -t streamsphere-media:${{ github.sha }} ./apps/media-service
+          docker build -t streamsphere-frontend:${{ github.sha }} ./apps/frontend
+
+  deploy-staging:
+    name: Deploy to Staging (Configured Secrets)
+    needs: [docker-build]
+    if: github.ref == 'refs/heads/main' && vars.STAGING_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Deploy via SSH using GitHub Secrets
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_USER: ${{ secrets.STAGING_USER }}
+        run: |
+          echo "Staging deployment configured for $STAGING_HOST as $STAGING_USER"
