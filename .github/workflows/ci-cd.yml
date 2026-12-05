@@ -67,7 +67,7 @@ jobs:
         working-directory: apps/media-service
         run: |
           ruff check app tests
-          pytest -v
+          python -m pytest -v
 
   frontend-ci:
     name: Frontend Typecheck, Unit Tests & Next Build
