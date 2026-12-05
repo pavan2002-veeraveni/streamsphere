@@ -1,21 +1,29 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { vi, beforeAll } from 'vitest';
-import { createInMemoryPrisma } from './helpers/mockPrisma';
 
-const useRealPostgres = process.env.USE_REAL_POSTGRES === 'true';
-const mockPrisma = createInMemoryPrisma();
-
-if (!useRealPostgres) {
-  vi.mock('../src/database/prisma', () => ({
-    prisma: mockPrisma,
+vi.mock('../src/database/prisma', async (importOriginal) => {
+  if (process.env.USE_REAL_POSTGRES === 'true') {
+    return await importOriginal<typeof import('../src/database/prisma')>();
+  }
+  const g = globalThis as { __ssMockPrisma?: any };
+  if (!g.__ssMockPrisma) {
+    const { createInMemoryPrisma } = await import('./helpers/mockPrisma');
+    g.__ssMockPrisma = createInMemoryPrisma();
+  }
+  return {
+    prisma: g.__ssMockPrisma,
     disconnectDatabase: async () => undefined,
-  }));
-}
+  };
+});
 
 beforeAll(async () => {
-  if (!useRealPostgres) {
-    await mockPrisma.seedDefaults();
+  if (process.env.USE_REAL_POSTGRES !== 'true') {
+    const g = globalThis as { __ssMockPrisma?: any };
+    if (g.__ssMockPrisma && !g.__ssMockSeeded) {
+      await g.__ssMockPrisma.seedDefaults();
+      (g as any).__ssMockSeeded = true;
+    }
   }
   const storageRoot = path.resolve(process.cwd(), '../../infrastructure/storage/uploads');
   fs.mkdirSync(storageRoot, { recursive: true });
@@ -32,5 +40,3 @@ beforeAll(async () => {
     fs.writeFileSync(path.join(storageRoot, 'test-stream.mp4'), payload);
   }
 });
-
-export { mockPrisma };

@@ -64,7 +64,7 @@ describe('StreamSphere Backend Security & Mandatory Failure Scenarios', () => {
   });
 
   it('Scenario 1 & 2: blocks expired subscriber AND prevents expired subscriber from reusing an old playback link', async () => {
-    const cat = await request(app).get('/api/v1/catalog');
+    const cat = await request(app).get('/api/v1/catalog?tier=PRO');
     const proContentId = cat.body.data[0].id as string;
 
     // 1a. Already-expired subscriber cannot create a session
@@ -118,7 +118,7 @@ describe('StreamSphere Backend Security & Mandatory Failure Scenarios', () => {
   });
 
   it('Scenario 2b: rejects tampered or revoked playback tokens (token replay protection)', async () => {
-    const cat = await request(app).get('/api/v1/catalog');
+    const cat = await request(app).get('/api/v1/catalog?tier=PRO');
     const contentId = cat.body.data[0].id as string;
     const proAuth = await loginAs('viewer.pro@streamsphere.local', 'fp-replay');
 
@@ -246,7 +246,7 @@ describe('StreamSphere Backend Security & Mandatory Failure Scenarios', () => {
   });
 
   it('Scenario 6: synchronizes watch progress, continue watching, and watch history', async () => {
-    const cat = await request(app).get('/api/v1/catalog');
+    const cat = await request(app).get('/api/v1/catalog?tier=PRO');
     const contentId = cat.body.data[0].id as string;
     const proAuth = await loginAs('viewer.pro@streamsphere.local', 'fp-prog');
 
@@ -306,10 +306,16 @@ describe('StreamSphere Backend Security & Mandatory Failure Scenarios', () => {
   });
 
   it('Scenario 8: rejects forged payment webhooks and keeps unpaid subscriptions unactivated', async () => {
-    const freeAuth = await loginAs('viewer.free@streamsphere.local', 'fp-pay');
+    const payEmail = `webhook.test.${Date.now()}@streamsphere.local`;
+    const reg = await request(app)
+      .post('/api/v1/auth/register')
+      .send({ email: payEmail, password: 'Password123!', fullName: 'Webhook Tester', deviceFingerprint: 'fp-pay' });
+    expect(reg.status).toBe(201);
+    const payToken = reg.body.data.accessToken as string;
+
     const subRes = await request(app)
       .post('/api/v1/subscriptions')
-      .set('Authorization', `Bearer ${freeAuth.accessToken}`)
+      .set('Authorization', `Bearer ${payToken}`)
       .send({ planCode: 'PRO_ANNUAL', autoConfirmSandbox: false });
     expect(subRes.status).toBe(201);
     expect(subRes.body.data.subscription.status).toBe('PAST_DUE');
@@ -388,7 +394,7 @@ describe('StreamSphere Backend Security & Mandatory Failure Scenarios', () => {
     expect(ready.status).toBe(503);
     expect(ready.body.checks.storage).toBe('down');
 
-    const cat = await request(app).get('/api/v1/catalog');
+    const cat = await request(app).get('/api/v1/catalog?tier=PRO');
     const contentId = cat.body.data[0].id as string;
     const proAuth = await loginAs('viewer.pro@streamsphere.local', 'fp-outage');
     const sessionRes = await request(app)
